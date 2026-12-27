@@ -42,7 +42,7 @@ const Profile *identify(uintptr_t image, const Profile *profiles, size_t count) 
         const auto &p = profiles[i];
         if (nt->FileHeader.TimeDateStamp != p.stamp || opt.SizeOfImage != p.image_size ||
             !valid_profile(p)) continue;
-        // VODKA clears the PE entry RVA. The BBC loader restores the original
+        // VDA clears the PE entry RVA. The BBC loader restores the original
         // entry bytes before calling mod init, so we can still verify this build.
         if (opt.AddressOfEntryPoint != p.entry_point) {
             if (opt.AddressOfEntryPoint != 0 || !p.mapped_entry ||
