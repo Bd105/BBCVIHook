@@ -3,6 +3,9 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <algorithm>
+using std::max;
+using std::min;
 #include <gdiplus.h>
 #include <DirectXPackedVector.h>
 #include "stock.h"

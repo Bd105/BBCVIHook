@@ -1,8 +1,10 @@
 #include "vice.h"
 #include <Windows.h>
 #include <objidl.h>
-#include <gdiplus.h>
 #include <algorithm>
+using std::max;
+using std::min;
+#include <gdiplus.h>
 #include <array>
 #include <atomic>
 #include <cmath>

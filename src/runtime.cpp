@@ -6,21 +6,64 @@
 #include <atomic>
 #include <cstring>
 #include <chrono>
+#include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 namespace hook {
 namespace {
+Host host{};
+BbcviApi api{};
+
 struct Script {
     BbcviPlugin mod;
     uint64_t due = 0;
     bool active = false;
     bool warned = false;
+    bool allow_toggle = false;
+    std::atomic<bool> *enabled = nullptr;
 };
-Host host{};
-BbcviApi api{};
+constexpr size_t MAX_AUTO_TOGGLES = 64;
+std::atomic<bool> auto_enabled[MAX_AUTO_TOGGLES];
+size_t auto_toggle_count = 0;
+
+template <size_t I> bool get_auto_toggle() { return auto_enabled[I].load(std::memory_order_acquire); }
+template <size_t I> void set_auto_toggle(bool on) { auto_enabled[I].store(on, std::memory_order_release); }
+
+template <size_t... I>
+void register_auto_toggle_impl(size_t slot, const char *key, const char *label, std::index_sequence<I...>) {
+    constexpr bool (*getters[])() = {get_auto_toggle<I>...};
+    constexpr void (*setters[])(bool) = {set_auto_toggle<I>...};
+    if (host.add_switch) {
+        host.add_switch("BBCVIHook", key, label,
+            "Auto-generated plugin toggle. Off pauses this plugin's tick() loop (plugins with custom hooks/overlays should provide their own switch).",
+            getters[slot], setters[slot]);
+        if (HMODULE bbc = GetModuleHandleW(L"bbc_mods.dll")) {
+            using SetSectionFn = void (*)(const char *, const char *);
+            if (auto set_section = reinterpret_cast<SetSectionFn>(GetProcAddress(bbc, "bbc_sdk_set_row_section"))) {
+                set_section(key, "Plugins");
+            }
+        }
+    }
+}
+
+void register_auto_toggle(Script &s) {
+    if (!s.allow_toggle || !host.add_switch || auto_toggle_count >= MAX_AUTO_TOGGLES) return;
+    if (std::strcmp(s.mod.id, "bbc.essentials.bbcvihook") == 0) return;
+    const size_t slot = auto_toggle_count++;
+    auto_enabled[slot].store(true, std::memory_order_release);
+    s.enabled = &auto_enabled[slot];
+    std::string key = std::string("plugins.auto.") + s.mod.id;
+    std::string label = s.mod.id;
+    // Keep callback C strings alive for the process lifetime.
+    char *k = _strdup(key.c_str());
+    char *l = _strdup(label.c_str());
+    if (!k || !l) { std::free(k); std::free(l); return; }
+    register_auto_toggle_impl(slot, k, l, std::make_index_sequence<MAX_AUTO_TOGGLES>{});
+}
 std::vector<Script> scripts;
 std::atomic_flag busy = ATOMIC_FLAG_INIT;
 std::atomic<uint32_t> last_frame{0};
@@ -122,7 +165,10 @@ void discover(const fs::path &path) {
             return;
         }
     }
-    scripts.push_back({*p});
+    const bool has_no_toggle = GetProcAddress(dll, "bbcvi_no_hot_toggle") != nullptr;
+    Script entry{*p};
+    entry.allow_toggle = !has_no_toggle;
+    scripts.push_back(entry);
 }
 
 void tick(Script &s, uint32_t frame, uint64_t now) {
@@ -192,6 +238,7 @@ void load(const fs::path &directory, uintptr_t image, uint32_t tls_index) {
     for (auto &s : scripts) {
         try { s.active = !s.mod.start || s.mod.start(&api) == BBCVI_OK; }
         catch (...) { s.active = false; }
+        if (s.active) register_auto_toggle(s);
         log(((s.active ? "Started " : "Declined ") + std::string(s.mod.id) +
              " v" + std::to_string(s.mod.version)).c_str());
     }
@@ -210,7 +257,8 @@ void pump(uint32_t frame, uint64_t now) {
     if (frame == last_frame.load(std::memory_order_relaxed) || !host.eligible()) return;
     last_frame.store(frame, std::memory_order_relaxed);
     for (auto &s : scripts) {
-        if (s.active && now >= s.due) tick(s, frame, now);
+        const bool on = !s.enabled || s.enabled->load(std::memory_order_acquire);
+        if (s.active && on && now >= s.due) tick(s, frame, now);
     }
     in_tick = true;
     asi::begin_frame();

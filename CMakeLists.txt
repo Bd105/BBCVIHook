@@ -30,7 +30,7 @@ foreach(lib Luau.Compiler Luau.VM Luau.Ast Luau.Bytecode Luau.Common)
     target_compile_options(${lib} PRIVATE /MP4 /utf-8)
 endforeach()
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
-add_compile_options(/W4 /WX /utf-8 /wd4191)
+add_compile_options(/W4 /WX /utf-8 /wd4191 /wd4458)
 include_directories(sdk src)
 
 add_library(runtime STATIC src/runtime.cpp src/asi.cpp src/profiles.cpp src/compat.cpp)
